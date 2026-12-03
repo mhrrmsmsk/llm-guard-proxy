@@ -1,0 +1,8 @@
+/target
+**/*.rs.bk
+*.db
+*.db-shm
+*.db-wal
+.fastembed_cache/
+guard.toml
+.env

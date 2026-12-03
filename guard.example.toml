@@ -1,0 +1,64 @@
+# llm-guard-proxy configuration
+# Start proxy: llm-guard-proxy --config guard.toml
+
+[server]
+host = "127.0.0.1"
+port = 8080
+storage_path = "./guard.db"
+
+[cache]
+enabled = true
+exact_enabled = true
+semantic_enabled = true
+# Bypass cache automatically for requests/responses using tool_calls or tools (safe default for agents)
+cache_tool_calls = false
+similarity_threshold = 0.92
+max_temperature = 0.2
+cache_when_temperature_omitted = true
+ttl_seconds = 3600
+max_entries = 50000
+# "fastembed" (ONNX AllMiniLML6V2Q), "hash" (zero-download lexical vectors), or "disabled"
+embedder = "fastembed"
+cache_dir = "./.fastembed_cache"
+
+[budget]
+enabled = true
+default_daily_limit_usd = 10.0
+default_monthly_limit_usd = 100.0
+
+# Optional per-key or per-project overrides (matched via X-Guard-Project, X-API-Key, or Bearer token)
+# [budget.keys."team-alpha"]
+# daily_limit_usd = 25.0
+# monthly_limit_usd = 300.0
+
+[routing]
+ttft_timeout_ms = 3000
+request_timeout_ms = 60000
+circuit_breaker_failure_threshold = 3
+circuit_breaker_cooldown_seconds = 30
+
+# Primary provider: local Ollama / vLLM (tried first due to priority = 1)
+[[providers]]
+name = "local-ollama"
+base_url = "http://127.0.0.1:11434/v1"
+priority = 1
+models = ["*"]
+# Optional: rewrite incoming model name (e.g. "gpt-4o-mini" -> "llama3.1:8b")
+# model_rewrite = "llama3.1:8b"
+input_cost_per_1m_usd = 0.0
+output_cost_per_1m_usd = 0.0
+
+# Fallback provider: OpenAI cloud (used automatically on 429, 5xx, or TTFT timeout)
+[[providers]]
+name = "openai-fallback"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+priority = 2
+models = ["*"]
+# Optional model override if client requested a local model name
+# model_rewrite = "gpt-4o-mini"
+
+# Optional custom model pricing overrides (USD per 1M tokens)
+# [pricing."gpt-4o-mini"]
+# input_per_1m_usd = 0.15
+# output_per_1m_usd = 0.60
