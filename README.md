@@ -404,11 +404,28 @@ Every `/v1/chat/completions` response includes diagnostic headers:
   - `llm_guard_circuit_breaker_open{provider}`
 - `GET /v1/models` — OpenAI-compatible list of configured models.
 
-### Load Testing with `k6`
+### Load Testing & Live Benchmark Results
 
-Compare `cache_off` (`X-Guard-Cache-Control: no-cache`) vs `cache_on` p50/p95 latencies and hit rate:
+Measured end-to-end against live Groq (`openai/gpt-oss-20b`, 15-request workload: 5 unique + 5 exact repeats + 5 paraphrases) using `fastembed` (`AllMiniLML6V2Q` CPU ONNX, `similarity_threshold = 0.92`):
+
+| Metric | Direct Groq (No Proxy) | With `llm-guard-proxy` | Delta |
+| :--- | ---: | ---: | :--- |
+| **p50 Latency** | `819.67 ms` | `3.98 ms` | **205.95x faster** |
+| **Average Latency** | `780.18 ms` | `209.39 ms` | **3.73x faster** |
+| **Total Time (15 reqs)** | `11,704.05 ms` | `3,142.00 ms` | **-73.15%** |
+| **Upstream Calls** | `15` | `5` | **-66.67%** |
+| **Total Tokens / Cost** | `2,751` (`$0.000763`) | `910` (`$0.000252`) | **-66.96% saved** |
+| **Cache Accuracy** | — | Exact `5/5`, Semantic `5/5` (`0.935–0.986`), False Positives `0/2` | — |
+
+See full measurements (including Streaming SSE replay at `0.57 ms`, `429 budget_exceeded` in `0.85 ms`, Tool-Calling `BYPASS`, and Circuit Breaker failover) in [benches/RESULTS.md](./benches/RESULTS.md).
+
+Run the live A/B benchmark or the `k6` concurrency test yourself:
 
 ```bash
+# Live OpenAI-compatible A/B benchmark (Python stdlib only)
+GROQ_API_KEY="gsk_..." python3 benches/benchmark_live.py
+
+# k6 concurrent cache OFF vs cache ON benchmark
 k6 run benches/load_test.js
 ```
 
@@ -437,7 +454,9 @@ llm-guard-proxy/
 │   │   └── pricing.rs        # tiktoken-rs counter & per-model USD pricing engine
 │   └── metrics.rs            # /metrics (Prometheus) & /stats (JSON)
 ├── benches/
-│   └── load_test.js          # k6 load benchmark (cache OFF vs cache ON)
+│   ├── benchmark_live.py     # Live OpenAI-compatible A/B benchmark (stdlib only)
+│   ├── load_test.js          # k6 load benchmark (cache OFF vs cache ON)
+│   └── RESULTS.md            # Measured Groq A/B benchmark results
 ├── tests/
 │   └── integration_tests.rs  # End-to-end tests with mock upstreams
 ├── .github/workflows/
