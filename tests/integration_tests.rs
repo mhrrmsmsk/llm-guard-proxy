@@ -227,6 +227,7 @@ fn build_test_proxy(
             host: "127.0.0.1".to_string(),
             port: 0,
             storage_path: db_path.to_string_lossy().to_string(),
+            ..Default::default()
         },
         cache: cache_cfg,
         budget,
@@ -729,4 +730,62 @@ async fn test_tool_calling_streaming_passthrough_and_no_cache() {
     assert!(stats.total_completion_tokens > 0);
     assert!(stats.total_cost_usd > 0.0);
     assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn test_rejects_oversized_request_body() {
+    let (url, hits) = spawn_mock_server(MockMode::OkJson).await;
+    let tmp = TempDir::new().unwrap();
+    let db_path = tmp.path().join("guard.db");
+    let db = Database::open(&db_path).unwrap();
+    let cache_cfg = CacheConfig {
+        embedder: "hash".to_string(),
+        ..Default::default()
+    };
+    let cache = Arc::new(CacheManager::new(cache_cfg.clone(), db.clone(), None).unwrap());
+    let metrics = Arc::new(Metrics::new().unwrap());
+    let providers = vec![default_provider("primary", url, 1)];
+    let router = Arc::new(
+        ProviderRouter::new(
+            providers.clone(),
+            RoutingConfig::default(),
+            Arc::clone(&metrics),
+        )
+        .unwrap(),
+    );
+    let config = GuardConfig {
+        server: ServerConfig {
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            storage_path: db_path.to_string_lossy().to_string(),
+            max_body_bytes: 256,
+        },
+        cache: cache_cfg,
+        budget: BudgetConfig::default(),
+        routing: RoutingConfig::default(),
+        providers,
+        pricing: HashMap::new(),
+    };
+    let app = build_router(Arc::new(AppState {
+        config,
+        cache,
+        budget: Arc::new(BudgetTracker::new(BudgetConfig::default(), db)),
+        router,
+        tokenizer: TokenCounter::new(),
+        pricing: PricingEngine::new(HashMap::new()),
+        metrics,
+    }));
+
+    let huge_prompt = "a".repeat(1024);
+    let (status, _, _) = send_chat(
+        &app,
+        json!({
+            "model": "gpt-4o-mini",
+            "messages": [{"role": "user", "content": huge_prompt}]
+        }),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
 }

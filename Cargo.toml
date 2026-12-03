@@ -2,12 +2,14 @@
 name = "llm-guard-proxy"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.88"
 license = "Apache-2.0"
 description = "Single-binary semantic cache, cost guard, and fallback OpenAI-compatible LLM proxy"
 repository = "https://github.com/mhrrmsmsk/llm-guard-proxy"
 readme = "README.md"
 keywords = ["llm", "proxy", "openai", "semantic-cache", "ai-gateway"]
 categories = ["network-programming", "web-programming::http-server", "command-line-utilities"]
+exclude = [".github/", ".dockerignore", "Dockerfile", "benches/RESULTS.md"]
 
 [features]
 default = ["semantic-onnx"]

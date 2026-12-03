@@ -3,7 +3,7 @@
 [![CI](https://github.com/mhrrmsmsk/llm-guard-proxy/actions/workflows/ci.yml/badge.svg)](https://github.com/mhrrmsmsk/llm-guard-proxy/actions/workflows/ci.yml)
 [![Release](https://github.com/mhrrmsmsk/llm-guard-proxy/actions/workflows/release.yml/badge.svg)](https://github.com/mhrrmsmsk/llm-guard-proxy/actions/workflows/release.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
-[![Rust](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org/)
 [![Docker](https://img.shields.io/badge/docker-distroless%20nonroot-2496ED.svg)](./Dockerfile)
 
 **A single-binary, zero-external-database OpenAI-compatible AI gateway written in Rust (`axum` + `tokio`).**

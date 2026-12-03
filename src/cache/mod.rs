@@ -48,6 +48,17 @@ pub struct CacheHit {
 }
 
 #[derive(Debug, Clone)]
+pub struct CacheStoreInput {
+    pub exact_key: String,
+    pub scope_key: String,
+    pub model: String,
+    pub last_user_message: Option<String>,
+    pub response_json: String,
+    pub temperature: Option<f64>,
+    pub precomputed_embedding: Option<Vec<f32>>,
+}
+
+#[derive(Debug, Clone)]
 struct StoredCacheEntry {
     exact_key: String,
     scope_key: String,
@@ -123,41 +134,51 @@ impl CacheManager {
         self.index.read().await.len()
     }
 
+    const SQLITE_TOUCH_THROTTLE_SECS: i64 = 30;
+
     pub async fn lookup_exact(&self, exact_key: &str) -> Option<CacheHit> {
         if !self.config.enabled || !self.config.exact_enabled {
             return None;
         }
         let now = Utc::now().timestamp();
-        let hit = {
+        let (hit, prev_ts) = {
             let guard = self.index.read().await;
             let rec = guard.get_exact(exact_key, now)?;
-            Some(CacheHit {
-                exact_key: rec.exact_key.clone(),
-                response_json: rec.response_json.clone(),
-                cache_type: CacheHitType::Exact,
-                similarity: None,
-            })
+            let prev = rec.touch_relaxed(now);
+            (
+                CacheHit {
+                    exact_key: rec.exact_key.clone(),
+                    response_json: rec.response_json.clone(),
+                    cache_type: CacheHitType::Exact,
+                    similarity: None,
+                },
+                prev,
+            )
         };
 
-        if let Some(ref h) = hit {
-            self.touch_hit(&h.exact_key, now).await;
+        if now - prev_ts >= Self::SQLITE_TOUCH_THROTTLE_SECS {
+            self.spawn_sqlite_touch(&hit.exact_key, now);
         }
-        hit
+        Some(hit)
     }
 
+    /// Searches semantic cache within `scope_key`.
+    /// On miss, returns any computed normalized embedding so `store()` can reuse it without re-running inference.
     pub async fn lookup_semantic(
         &self,
         scope_key: &str,
         user_text: &str,
         temperature: Option<f64>,
-    ) -> Option<CacheHit> {
+    ) -> (Option<CacheHit>, Option<Vec<f32>>) {
         if !self.config.enabled || !self.config.semantic_enabled {
-            return None;
+            return (None, None);
         }
         if !self.is_temperature_eligible(temperature) {
-            return None;
+            return (None, None);
         }
-        let embedder = self.embedder.as_ref()?.clone();
+        let Some(embedder) = self.embedder.as_ref().cloned() else {
+            return (None, None);
+        };
         let now = Utc::now().timestamp();
 
         let has_candidates = {
@@ -165,7 +186,7 @@ impl CacheManager {
             guard.has_active_semantic_candidates(scope_key, now)
         };
         if !has_candidates {
-            return None;
+            return (None, None);
         }
 
         let query_text = user_text.to_string();
@@ -174,11 +195,11 @@ impl CacheManager {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => {
                 warn!("Semantic embedding failed during lookup: {e}");
-                return None;
+                return (None, None);
             }
             Err(e) => {
                 warn!("Semantic embedding task panicked: {e}");
-                return None;
+                return (None, None);
             }
         };
 
@@ -187,35 +208,48 @@ impl CacheManager {
             let guard = self.index.read().await;
             guard
                 .search_semantic(scope_key, &query_vec, threshold, now)
-                .map(|(sim, rec)| CacheHit {
-                    exact_key: rec.exact_key.clone(),
-                    response_json: rec.response_json.clone(),
-                    cache_type: CacheHitType::Semantic,
-                    similarity: Some(sim),
+                .map(|(sim, rec)| {
+                    let prev = rec.touch_relaxed(now);
+                    (
+                        CacheHit {
+                            exact_key: rec.exact_key.clone(),
+                            response_json: rec.response_json.clone(),
+                            cache_type: CacheHitType::Semantic,
+                            similarity: Some(sim),
+                        },
+                        prev,
+                    )
                 })
         };
 
-        if let Some(ref h) = best_hit {
-            self.touch_hit(&h.exact_key, now).await;
+        if let Some((hit, prev_ts)) = best_hit {
+            if now - prev_ts >= Self::SQLITE_TOUCH_THROTTLE_SECS {
+                self.spawn_sqlite_touch(&hit.exact_key, now);
+            }
+            (Some(hit), None)
+        } else {
+            (None, Some(query_vec))
         }
-        best_hit
     }
 
-    pub async fn store(
-        &self,
-        exact_key: String,
-        scope_key: String,
-        model: String,
-        last_user_message: Option<String>,
-        response_json: String,
-        temperature: Option<f64>,
-    ) -> Result<()> {
+    pub async fn store(&self, input: CacheStoreInput) -> Result<()> {
         if !self.config.enabled {
             return Ok(());
         }
 
-        let embedding = if self.config.semantic_enabled && self.is_temperature_eligible(temperature)
-        {
+        let CacheStoreInput {
+            exact_key,
+            scope_key,
+            model,
+            last_user_message,
+            response_json,
+            temperature,
+            precomputed_embedding,
+        } = input;
+
+        let embedding = if let Some(vec) = precomputed_embedding {
+            Some(vec)
+        } else if self.config.semantic_enabled && self.is_temperature_eligible(temperature) {
             if let (Some(embedder), Some(text)) =
                 (self.embedder.as_ref().cloned(), last_user_message.clone())
             {
@@ -295,11 +329,7 @@ impl CacheManager {
         Ok(())
     }
 
-    async fn touch_hit(&self, exact_key: &str, now_unix: i64) {
-        {
-            let mut guard = self.index.write().await;
-            guard.touch(exact_key, now_unix);
-        }
+    fn spawn_sqlite_touch(&self, exact_key: &str, now_unix: i64) {
         let db = self.db.clone();
         let key = exact_key.to_string();
         tokio::spawn(async move {
@@ -422,30 +452,39 @@ mod tests {
         let cache = CacheManager::new(cfg, db, Some(Arc::new(HashEmbedder::new()))).unwrap();
 
         cache
-            .store(
-                "exact-1".to_string(),
-                "scope-1".to_string(),
-                "gpt-4o-mini".to_string(),
-                Some("What is the capital of France?".to_string()),
-                r#"{"id":"1","choices":[]}"#.to_string(),
-                Some(0.1),
-            )
+            .store(CacheStoreInput {
+                exact_key: "exact-1".to_string(),
+                scope_key: "scope-1".to_string(),
+                model: "gpt-4o-mini".to_string(),
+                last_user_message: Some("What is the capital of France?".to_string()),
+                response_json: r#"{"id":"1","choices":[]}"#.to_string(),
+                temperature: Some(0.1),
+                precomputed_embedding: None,
+            })
             .await
             .unwrap();
 
         let exact = cache.lookup_exact("exact-1").await.unwrap();
         assert_eq!(exact.cache_type, CacheHitType::Exact);
 
-        let sem = cache
+        let (sem, precomputed) = cache
             .lookup_semantic("scope-1", "What is the capital of France?!", Some(0.1))
-            .await
-            .unwrap();
+            .await;
+        let sem = sem.unwrap();
+        assert!(precomputed.is_none());
         assert_eq!(sem.cache_type, CacheHitType::Semantic);
         assert!(sem.similarity.unwrap() >= 0.90);
 
-        assert!(cache
+        let (miss_high_temp, _) = cache
             .lookup_semantic("scope-1", "What is the capital of France?!", Some(0.8))
-            .await
-            .is_none());
+            .await;
+        assert!(miss_high_temp.is_none());
+
+        // Miss with an active scope candidate returns precomputed embedding for reuse
+        let (miss_far, reusable_vec) = cache
+            .lookup_semantic("scope-1", "Compile a Linux kernel module in C", Some(0.1))
+            .await;
+        assert!(miss_far.is_none());
+        assert!(reusable_vec.is_some());
     }
 }

@@ -1,7 +1,7 @@
 use crate::budget::{
     BudgetExceededError, BudgetStatus, BudgetTracker, LedgerEntry, PricingEngine, TokenCounter,
 };
-use crate::cache::CacheManager;
+use crate::cache::{CacheManager, CacheStoreInput};
 use crate::config::GuardConfig;
 use crate::metrics::{handle_metrics, handle_stats, Metrics};
 use crate::proxy::router::{ProviderHealth, ProviderResponse, ProviderRouter, RouterError};
@@ -11,7 +11,7 @@ use crate::proxy::{
     ChatCompletionResponse, OpenAiErrorResponse,
 };
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::response::Builder as ResponseBuilder;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -38,6 +38,7 @@ pub struct AppState {
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
+    let max_body_bytes = state.config.server.max_body_bytes;
     Router::new()
         .route("/v1/chat/completions", post(handle_chat_completions))
         .route("/v1/models", get(handle_models))
@@ -45,6 +46,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/stats", get(handle_stats))
         .route("/v1/guard/stats", get(handle_stats))
         .route("/health", get(handle_health))
+        .layer(DefaultBodyLimit::max(max_body_bytes))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
@@ -142,6 +144,7 @@ async fn handle_chat_completions(
     };
 
     // Stage 2 & 3: Exact & Semantic Cache Check
+    let mut precomputed_embedding: Option<Vec<f32>> = None;
     if let (Some(ek), Some(sk)) = (exact_key.as_deref(), scope_key.as_deref()) {
         if let Some(hit) = state.cache.lookup_exact(ek).await {
             let latency_ms = req_start.elapsed().as_millis() as u64;
@@ -157,11 +160,12 @@ async fn handle_chat_completions(
         }
 
         if let Some(ref user_text) = last_user_msg {
-            if let Some(hit) = state
+            let (sem_hit, computed_vec) = state
                 .cache
                 .lookup_semantic(sk, user_text, req.temperature)
-                .await
-            {
+                .await;
+            precomputed_embedding = computed_vec;
+            if let Some(hit) = sem_hit {
                 let latency_ms = req_start.elapsed().as_millis() as u64;
                 record_cache_hit_observability(&state, &tenant, &req.model, "semantic", latency_ms)
                     .await;
@@ -351,14 +355,15 @@ async fn handle_chat_completions(
                     if let Ok(resp_json) = String::from_utf8(body_bytes.to_vec()) {
                         if let Err(err) = state
                             .cache
-                            .store(
-                                ek,
-                                sk,
-                                req.model.clone(),
-                                last_user_msg,
-                                resp_json,
-                                req.temperature,
-                            )
+                            .store(CacheStoreInput {
+                                exact_key: ek,
+                                scope_key: sk,
+                                model: req.model.clone(),
+                                last_user_message: last_user_msg,
+                                response_json: resp_json,
+                                temperature: req.temperature,
+                                precomputed_embedding,
+                            })
                             .await
                         {
                             warn!("Failed to store response in cache: {err}");
@@ -490,14 +495,15 @@ async fn handle_chat_completions(
                             if let Ok(resp_json) = serde_json::to_string(&resp) {
                                 if let Err(err) = state_bg
                                     .cache
-                                    .store(
-                                        ek,
-                                        sk,
-                                        model_bg.clone(),
-                                        last_user_msg,
-                                        resp_json,
+                                    .store(CacheStoreInput {
+                                        exact_key: ek,
+                                        scope_key: sk,
+                                        model: model_bg.clone(),
+                                        last_user_message: last_user_msg,
+                                        response_json: resp_json,
                                         temperature,
-                                    )
+                                        precomputed_embedding,
+                                    })
                                     .await
                                 {
                                     warn!("Failed to store streamed response in cache: {err}");

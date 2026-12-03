@@ -1,0 +1,10 @@
+/target
+.git
+.github
+.fastembed_cache
+*.db
+*.db-shm
+*.db-wal
+guard.toml
+.env
+benches

@@ -4,6 +4,7 @@ use crate::metrics::Metrics;
 use chrono::Utc;
 use rusqlite::params;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
@@ -20,13 +21,20 @@ pub struct CachedRecord {
     pub last_accessed_at: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ExactEntry {
     pub exact_key: String,
     pub scope_key: String,
     pub response_json: String,
     pub expires_at: i64,
-    pub last_accessed_at: i64,
+    pub last_accessed_at: AtomicI64,
+}
+
+impl ExactEntry {
+    /// Atomically updates `last_accessed_at` under a shared read lock and returns the previous timestamp.
+    pub fn touch_relaxed(&self, now_unix: i64) -> i64 {
+        self.last_accessed_at.swap(now_unix, Ordering::Relaxed)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -67,7 +75,7 @@ impl VectorIndex {
                 scope_key: scope_key.clone(),
                 response_json: record.response_json,
                 expires_at,
-                last_accessed_at: record.last_accessed_at,
+                last_accessed_at: AtomicI64::new(record.last_accessed_at),
             },
         ) {
             if let Some(slots) = self.by_scope.get_mut(&old.scope_key) {
@@ -141,10 +149,10 @@ impl VectorIndex {
         Some((sim, entry))
     }
 
-    pub fn touch(&mut self, exact_key: &str, now_unix: i64) {
-        if let Some(rec) = self.exact.get_mut(exact_key) {
-            rec.last_accessed_at = now_unix;
-        }
+    pub fn touch(&self, exact_key: &str, now_unix: i64) -> Option<i64> {
+        self.exact
+            .get(exact_key)
+            .map(|rec| rec.touch_relaxed(now_unix))
     }
 
     pub fn purge_expired(&mut self, now_unix: i64) -> usize {
@@ -168,7 +176,12 @@ impl VectorIndex {
         let mut items: Vec<(String, i64)> = self
             .exact
             .values()
-            .map(|r| (r.exact_key.clone(), r.last_accessed_at))
+            .map(|r| {
+                (
+                    r.exact_key.clone(),
+                    r.last_accessed_at.load(Ordering::Relaxed),
+                )
+            })
             .collect();
         items.sort_by_key(|(_, ts)| *ts);
         let to_remove = self.exact.len() - max_entries;

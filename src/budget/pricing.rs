@@ -144,6 +144,10 @@ fn builtin_model_pricing(model: &str) -> (f64, f64) {
         (0.15, 0.60)
     } else if m.contains("gemini-2.5-pro") {
         (1.25, 10.00)
+    } else if m.contains("gpt-oss-20b") {
+        (0.17, 0.36)
+    } else if m.contains("gpt-oss-120b") {
+        (0.15, 0.75)
     } else {
         (0.0, 0.0)
     }

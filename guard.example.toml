@@ -5,6 +5,7 @@
 host = "127.0.0.1"
 port = 8080
 storage_path = "./guard.db"
+max_body_bytes = 8388608
 
 [cache]
 enabled = true

@@ -25,6 +25,8 @@ pub struct ServerConfig {
     pub host: String,
     pub port: u16,
     pub storage_path: String,
+    /// Maximum HTTP request body size in bytes (default: 8 MiB)
+    pub max_body_bytes: usize,
 }
 
 impl Default for ServerConfig {
@@ -33,6 +35,7 @@ impl Default for ServerConfig {
             host: "127.0.0.1".to_string(),
             port: 8080,
             storage_path: "./guard.db".to_string(),
+            max_body_bytes: 8 * 1024 * 1024,
         }
     }
 }
@@ -212,6 +215,9 @@ impl GuardConfig {
         if self.server.port == 0 {
             bail!("server.port must be > 0");
         }
+        if self.server.max_body_bytes == 0 {
+            bail!("server.max_body_bytes must be > 0");
+        }
         if self.providers.is_empty() {
             bail!("At least one [[providers]] entry must be configured");
         }
@@ -305,6 +311,7 @@ pub const DEFAULT_CONFIG_TEMPLATE: &str = r#"# llm-guard-proxy configuration
 host = "127.0.0.1"
 port = 8080
 storage_path = "./guard.db"
+max_body_bytes = 8388608
 
 [cache]
 enabled = true
