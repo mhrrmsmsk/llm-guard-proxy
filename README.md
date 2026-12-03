@@ -431,46 +431,6 @@ k6 run benches/load_test.js
 
 ---
 
-## Project Structure
-
-```text
-llm-guard-proxy/
-├── src/
-│   ├── main.rs               # CLI arguments & Axum server startup + TTL cleaner
-│   ├── lib.rs                # Public library exports
-│   ├── config.rs             # guard.toml parsing & strict validation
-│   ├── proxy/
-│   │   ├── mod.rs            # OpenAI schemas, tool detection & cache key canonicalization
-│   │   ├── handler.rs        # /v1/chat/completions, /v1/models & /health endpoints
-│   │   ├── router.rs         # Priority routing, TTFT timeout & Circuit Breaker
-│   │   └── stream.rs         # SSE Streaming Tee (client passthrough + background cache)
-│   ├── cache/
-│   │   ├── mod.rs            # CacheManager (Exact + Semantic + async SQLite persistence)
-│   │   ├── embedder.rs       # fastembed ONNX wrapper, HashEmbedder & 8-lane cosine
-│   │   └── vector_index.rs   # Scoped in-memory VectorIndex + background TTL cleaner
-│   ├── budget/
-│   │   ├── mod.rs            # Shared WAL-mode SQLite Database handle
-│   │   ├── tracker.rs        # Cost ledger & daily/monthly USD budget guard
-│   │   └── pricing.rs        # tiktoken-rs counter & per-model USD pricing engine
-│   └── metrics.rs            # /metrics (Prometheus) & /stats (JSON)
-├── benches/
-│   ├── benchmark_live.py     # Live OpenAI-compatible A/B benchmark (stdlib only)
-│   ├── load_test.js          # k6 load benchmark (cache OFF vs cache ON)
-│   └── RESULTS.md            # Measured Groq A/B benchmark results
-├── tests/
-│   └── integration_tests.rs  # End-to-end tests with mock upstreams
-├── .github/workflows/
-│   ├── ci.yml                # Format, Clippy, Test & feature-gated checks
-│   └── release.yml           # Cross-platform binary builds (Linux/macOS/Windows)
-├── Dockerfile                # Multi-stage distroless non-root runtime image
-├── guard.example.toml        # Starter configuration template
-├── CHANGELOG.md
-├── CONTRIBUTING.md
-└── LICENSE
-```
-
----
-
 ## Contributing
 
 Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request.
