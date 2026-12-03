@@ -1,5 +1,8 @@
 # llm-guard-proxy
 
+[![Crates.io](https://img.shields.io/crates/v/llm-guard-proxy.svg)](https://crates.io/crates/llm-guard-proxy)
+[![Downloads](https://img.shields.io/crates/d/llm-guard-proxy.svg)](https://crates.io/crates/llm-guard-proxy)
+[![Docs.rs](https://docs.rs/llm-guard-proxy/badge.svg)](https://docs.rs/llm-guard-proxy)
 [![CI](https://github.com/mhrrmsmsk/llm-guard-proxy/actions/workflows/ci.yml/badge.svg)](https://github.com/mhrrmsmsk/llm-guard-proxy/actions/workflows/ci.yml)
 [![Release](https://github.com/mhrrmsmsk/llm-guard-proxy/actions/workflows/release.yml/badge.svg)](https://github.com/mhrrmsmsk/llm-guard-proxy/actions/workflows/release.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
@@ -51,10 +54,14 @@ flowchart LR
 
 ## 30-Second Quickstart
 
-### Option 1: Install via Cargo
+### Option 1: Install via Cargo ([crates.io](https://crates.io/crates/llm-guard-proxy))
 
 ```bash
+# Default build (includes local ONNX semantic cache via fastembed)
 cargo install llm-guard-proxy
+
+# Optional lightweight build without ONNX Runtime (uses HashEmbedder or exact cache)
+cargo install llm-guard-proxy --no-default-features
 ```
 
 ### Option 2: Build from Source
@@ -306,6 +313,7 @@ See [guard.example.toml](./guard.example.toml) for a complete, ready-to-run conf
 host = "127.0.0.1"
 port = 8080
 storage_path = "./guard.db"
+max_body_bytes = 8388608
 
 [cache]
 enabled = true
@@ -431,9 +439,10 @@ k6 run benches/load_test.js
 
 ---
 
-## Contributing
+## Security & Contributing
 
-Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request.
+- Please read [SECURITY.md](./SECURITY.md) for our security posture and private vulnerability reporting instructions.
+- Contributions are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request.
 
 ## License
 

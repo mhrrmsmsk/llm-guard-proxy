@@ -6,6 +6,7 @@ rust-version = "1.88"
 license = "Apache-2.0"
 description = "Single-binary semantic cache, cost guard, and fallback OpenAI-compatible LLM proxy"
 repository = "https://github.com/mhrrmsmsk/llm-guard-proxy"
+documentation = "https://docs.rs/llm-guard-proxy"
 readme = "README.md"
 keywords = ["llm", "proxy", "openai", "semantic-cache", "ai-gateway"]
 categories = ["network-programming", "web-programming::http-server", "command-line-utilities"]
